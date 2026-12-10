@@ -1,10 +1,10 @@
 name=A-Life: Caravans
 id=ALifeCaravans
 author=druid
-modversion=0.8.3
+modversion=0.8.4
 versionMin=42.21.0
 poster=poster.png
 icon=icon.png
 require=ProjectALifeNPCs
 loadModAfter=ProjectALifeNPCs,ProjectALifeJimmy,AliveJeemDynamicWorld,ALifeKnoxFractured,ALifeAirwaves
-description=Updated for PZ 42.22.2 & Project A-Life 1.5.4! Organized multi-car faction convoys (2-4 vehicles), regional 5-category town supply & demand economy (+35% shortage bonus), 5 special event caravans, and 101.6 MHz Caravan Radio Dispatch (call the nearest caravan by radio, order roadside supply drops, and request town market & convoy intel with auto map markers). Flag convoys down, barter, hitch a ride, repair rigs, or cover an SOS escape (EN/RU/CN/CH). / Обновлено под PZ 42.22.2 и Project A-Life 1.5.4! Организованные колонны фракций из 2-4 машин, региональная экономика городов (+35% за дефицит), 5 спец-караванов и радиосвязь на 101.6 МГц (вызов каравана по рации, заказ сброса припасов к дороге и сводки рынка/конвоев с авто-метками на карте). Торговля, поездки пассажиром, полевые услуги и спасение по SOS (EN/RU/CN/CH).
+description=Updated for PZ 42.22.2 / 42.23 Pre-Release & Project A-Life 1.5.4! Organized faction convoys, regional 5-category town supply & demand economy (+35% shortage bonus), 5 special event caravans, 101.6 MHz Caravan Radio Dispatch, and full Sandbox frequency & heavy-modpack load controls (max rendered convoys/vehicles, encounter cooldown, hostile share, A-Life population cap guard). Flag convoys down, barter, hitch a ride, repair rigs, or cover an SOS escape (EN/RU/CN/CH). / Обновлено под PZ 42.22.2 / 42.23 Pre-Release и Project A-Life 1.5.4! Организованные колонны фракций, региональная экономика городов (+35% за дефицит), 5 спец-караванов, радиосвязь 101.6 МГц и гибкие настройки частоты и нагрузки для тяжёлых сборок (лимит активных конвоев/машин, пауза между спавнами, доля враждебных, учёт лимита NPC A-Life). Торговля, поездки, ремонт и спасение по SOS (EN/RU/CN/CH).

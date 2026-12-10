@@ -8,7 +8,22 @@
 
 Бесплатно и с открытым кодом. Код разрабатывается с помощью ИИ; постановка задач, тестирование и время — мои. [Поддержать моды на Boosty](https://boosty.to/lrgpp).
 
-> **0.8.3 — Фикс совместимости и стабильности под Project A-Life 1.5.4: полностью устранён повторяющийся спам `KahluaException: A teammate is no longer loaded.` (`ALifeDrivingCrew.lua:55` / `ALifeDrivingLifecycle.lua:393` / `ALC_Spawn.lua`), усилен `S.recrew` при дегидрации/выгрузке пассажиров и исправлена проброска аргументов для обычных машин A-Life.**
+> **0.8.4 — Настройки частоты спавна и защиты от перегрузки тяжёлых сборок + совместимость с PZ 42.23 Pre-Release / Project A-Life 1.5.4: добавлены 5 живых настроек Песочницы (`MaxRenderedCaravans`, `MaxRenderedVehicles`, `RenderCooldownSeconds`, `HostileSharePercent`, `RespectALifePopulationCap`), расширен интервал `FoundIntervalMinutes` до 1–480 мин со спокойными значениями по умолчанию, исправлены переливы лимита машин в `eventCaravanTick` и 2-й группе, добавлена поддержка раций на поясе из PZ 42.23.**
+
+## Новое в 0.8.4
+
+- **Новые живые настройки частоты и нагрузки для тяжёлых сборок (`sandbox-options.txt`, `00_ALC_Core.lua`, `ALC_Director.lua`, `ALC_Spawn.lua`, EN/RU/CN/CH):**
+  - `MaxRenderedCaravans` (`1–4`, по умолчанию `1`, ранее было зашито `3`): ограничивает число караванов, одновременно выезжающих на дорогу рядом с игроками; остальные ждут в лёгком фоновом журнале.
+  - `MaxRenderedVehicles` (`1–12`, по умолчанию `4`, ранее было зашито `8` с переливом во 2-й группе): жёсткий лимит на общее число одновременно прогруженных машин караванов (соблюдается и при создании каравана, и между 1-й и 2-й группами).
+  - `RenderCooldownSeconds` (`15–3600`, по умолчанию `180`, ранее было зашито `15` с): минимальная реальная пауза между появлениями караванов рядом с игроками (плюс половина паузы после ухода колонны).
+  - `HostileSharePercent` (`0–100`, по умолчанию `30`): задаёт целевую долю враждебных караванов бандитов при включённом `AllowHostile` (убирает ранний перекос 4× веса враждебных фракций из Project A-Life).
+  - `RespectALifePopulationCap` (по умолчанию `вкл`): откладывает спавн караванов и засад бандитов в фоновый журнал, когда Project A-Life уже достиг лимита активных NPC (`Population.capacityUsed` vs `Settings.current.maximumHostileActors`) или прямо сейчас спавнит другую группу (`DebugService.queue`), предотвращая фризы и краши в перегруженных сборках.
+  - `FoundIntervalMinutes` расширен с `1–60` до `1–480` минут (до 8 реальных часов), а значения по умолчанию сделаны спокойнее (`MaxCaravans = 3`, `FoundIntervalMinutes = 15`, `MaxVehicles = 3`, `Crew = 3–6`, `OfflineSpeedPercent = 250`). Снижение `MaxCaravans` и изменение `FoundIntervalMinutes` применяются на лету за 2 секунды без перезапуска.
+- **Исправления спавн-всплесков и совместимость (`ALC_Director.lua`, `09_ALC_Radio.lua`):**
+  - Исправлен `D.eventCaravanTick`: теперь особые караваны строго соблюдают `MaxCaravans`, не срабатывают на первом тике после загрузки сохранения и масштабируются от `FoundIntervalMinutes`.
+  - Исправлен `D.countRendered`: учитывает запланированные машины караванов в состоянии `"rendering"`, исключая одновременное превышение `MaxRenderedVehicles`.
+  - Учтён глобальный флаг `ProjectALife.Settings.current.hostileEnabled == false` в `D.factionRows` и `D.armAmbush`.
+  - Проверена совместимость с **Project Zomboid 42.22.2 / 42.23.0-RC3 Pre-Release** (`id=ALifeCaravans` полностью соответствует правилам `ModStorage`, без запрещённого файлового I/O, добавлено сканирование раций на поясе `getAttachedItems()` в `09_ALC_Radio.lua`) и **Project A-Life 1.5.4** (подтверждены все 40/40 целевых API-хуков).
 
 ## Новое в 0.8.3
 

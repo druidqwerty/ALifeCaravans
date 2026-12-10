@@ -28,7 +28,8 @@ require "ALifeCaravans/ALC_RadioServer"
 
 local A = ALifeCaravans
 local D = { nextTickMs = 0, intervalMs = 2000, lastTickMs = nil, renderCooldownUntilMs = 0, publishAtMs = 0,
-    publishDirty = false, maxRendered = 3, maxCars = 8, goalSpacing = 55, radioAtMs = 0, radioEveryMs = 300000,
+    publishDirty = false, maxRendered = A.defaults.maxRenderedCaravans or 1, maxCars = A.defaults.maxRenderedVehicles or 4,
+    goalSpacing = 55, radioAtMs = 0, radioEveryMs = 300000,
     arrivalPauseSeconds = 60, escortRadius = 70, escortGraceMs = 60000, ambushLead = 60, outOfSight = 60,
     eventCheckAtMs = 0, eventEveryMs = 1800000, scavengingCheckAtMs = 0, scavengingEveryMs = 300000,
     breakdownCheckAtMs = 0, refuelCheckAtMs = 0, mergeCheckAtMs = 0, mergeEveryMs = 600000,
@@ -99,6 +100,16 @@ function D.nodeName(G, id)
     return tostring(node.name or id)
 end
 
+function D.allowHostileEffective()
+    if not A.settings.allowHostile then return false end
+    local p = P()
+    if p ~= nil and type(p.Settings) == "table" and type(p.Settings.current) == "table"
+            and p.Settings.current.hostileEnabled == false then
+        return false
+    end
+    return true
+end
+
 -- Factions that may run caravans today: populated, in season, with people.
 function D.factionRows()
     local p = P()
@@ -106,7 +117,7 @@ function D.factionRows()
     local rules = p and p.FactionSpawnRules or nil
     if catalog == nil then return {} end
     local day, hour = D.clock()
-    local allowHostile = A.settings.allowHostile
+    local allowHostile = D.allowHostileEffective()
     local function filter(faction)
         if type(faction) ~= "table" or faction.spawn == nil then return false end
         if faction.spawn.enabled == false or faction.general and faction.general.deleted then return false end
@@ -131,18 +142,46 @@ function D.factionRows()
     return rows, catalog
 end
 
-function D.pickFaction()
-    local rows, catalog = D.factionRows()
-    if #rows == 0 then return nil, catalog end
+local function pickWeightedRow(rows)
+    if #rows == 0 then return nil end
     local total = 0
     for _, row in ipairs(rows) do total = total + math.max(0, tonumber(row.weight) or 0) end
-    if total <= 0 then return rows[A.rand(#rows) + 1].faction, catalog end
+    if total <= 0 then return rows[A.rand(#rows) + 1].faction end
     local needle = A.randFloat() * total
     for _, row in ipairs(rows) do
         needle = needle - math.max(0, tonumber(row.weight) or 0)
-        if needle < 0 then return row.faction, catalog end
+        if needle < 0 then return row.faction end
     end
-    return rows[#rows].faction, catalog
+    return rows[#rows].faction
+end
+
+function D.pickFaction()
+    local rows, catalog = D.factionRows()
+    if #rows == 0 then return nil, catalog end
+    local rules = P() and P().FactionSpawnRules or nil
+    if rules ~= nil and type(rules.hostile) == "function" then
+        local hostileRows, peacefulRows = {}, {}
+        for _, row in ipairs(rows) do
+            local okH, isHostile = pcall(rules.hostile, row.faction)
+            if okH and isHostile == true then
+                hostileRows[#hostileRows + 1] = row
+            else
+                peacefulRows[#peacefulRows + 1] = row
+            end
+        end
+        local share = D.allowHostileEffective() and A.clamp(A.settings.hostileSharePercent, 0, 100, 30) or 0
+        if share <= 0 and #peacefulRows > 0 then
+            return pickWeightedRow(peacefulRows), catalog
+        elseif share >= 100 and #hostileRows > 0 then
+            return pickWeightedRow(hostileRows), catalog
+        elseif #hostileRows > 0 and #peacefulRows > 0 then
+            if A.rand(100) < share then
+                return pickWeightedRow(hostileRows), catalog
+            end
+            return pickWeightedRow(peacefulRows), catalog
+        end
+    end
+    return pickWeightedRow(rows), catalog
 end
 
 function D.rosterFor(catalog, factionId)
@@ -386,7 +425,7 @@ function D.found(now, players)
     local faction, catalog = D.pickFaction()
     if faction == nil then return false, "no_faction" end
     local class = A.Vehicles.classFor(faction)
-    local maxVehicles = A.settings.maxVehicles
+    local maxVehicles = math.min(A.settings.maxVehicles, A.settings.maxRenderedVehicles or A.settings.maxVehicles)
     if class ~= "military" and class ~= "police" and maxVehicles > 2 then maxVehicles = 2 + A.rand(maxVehicles - 1) end
     local crewCount = A.settings.crewMin + A.rand(A.settings.crewMax - A.settings.crewMin + 1)
     local vehicles, seats = A.Vehicles.convoy(class, crewCount, maxVehicles)
@@ -484,7 +523,10 @@ function D.release(caravan, reason)
     caravan.halted, caravan.haltUntilMs, caravan.riders, caravan.recrew, caravan.stuckReport = nil, nil, nil, nil, nil
     caravan.ambush = caravan.ambush and caravan.ambush.state == "armed" and caravan.ambush or nil
     caravan.units = 0
-    caravan.nextRenderAtMs = A.now() + 30000
+    local nowRelease = A.now()
+    caravan.nextRenderAtMs = nowRelease + 30000
+    local coolMs = math.max(15000, (tonumber(A.settings.renderCooldownSeconds) or 180) * 1000)
+    D.renderCooldownUntilMs = math.max(D.renderCooldownUntilMs or 0, nowRelease + math.floor(coolMs * 0.5))
     if G ~= nil then caravan.goals = D.goalsFor(G, caravan) caravan.goalIndex = 1 end
     A.metrics.released = A.metrics.released + 1
     A.log("released", caravan.id, reason, #kept > 0 and ("(" .. #kept .. " car(s) left with players inside)") or "")
@@ -492,30 +534,94 @@ function D.release(caravan, reason)
     A.Ledger.touch()
 end
 
-function D.countRendered()
-    local count, cars = 0, 0
-    for _, caravan in ipairs(A.Ledger.list()) do
-        if caravan.state == "rendering" or caravan.state == "rendered" or caravan.state == "fighting" or caravan.state == "recovering" then
-            count = count + 1
-            cars = cars + #(caravan.vehicleIds or {})
+function D.alifePopulationState()
+    local p = P()
+    if p == nil then return nil, nil end
+    local cap = p.Settings and p.Settings.current and tonumber(p.Settings.current.maximumHostileActors) or nil
+    if cap == nil or cap <= 0 then return nil, nil end
+    local active = nil
+    if p.Population and type(p.Population.capacityUsed) == "function" then
+        local ok, val = pcall(p.Population.capacityUsed, false)
+        if ok and type(val) == "number" then active = val end
+    elseif p.ActorRegistry and type(p.ActorRegistry.list) == "function" then
+        local ok, list = pcall(p.ActorRegistry.list)
+        if ok and type(list) == "table" then
+            active = 0
+            for _, actor in ipairs(list) do
+                if actor and (actor.lifecycle == "active" or actor.lifecycle == "spawning") then
+                    active = active + 1
+                end
+            end
         end
     end
-    return count, cars
+    if active == nil then return nil, nil end
+    return active, cap
+end
+
+function D.hasSpawnHeadroom(needNpcs)
+    local p = P()
+    if p ~= nil and p.DebugService ~= nil and type(p.DebugService.queue) == "table" and #p.DebugService.queue > 0 then
+        return false, "spawn_queue_busy"
+    end
+    if A.settings.respectALifePopulationCap ~= false then
+        local active, cap = D.alifePopulationState()
+        if active ~= nil and cap ~= nil then
+            local need = math.max(1, math.floor(tonumber(needNpcs) or 1))
+            if active >= cap or (active > 0 and active + need > cap) then
+                return false, "alife_population_cap"
+            end
+        end
+    end
+    return true
+end
+
+function D.countRendered(excludeId)
+    local count, cars, crew = 0, 0, 0
+    for _, caravan in ipairs(A.Ledger.list()) do
+        if caravan.id ~= excludeId and (caravan.state == "rendering" or caravan.state == "rendered"
+                or caravan.state == "fighting" or caravan.state == "recovering") then
+            count = count + 1
+            local liveCars = #(caravan.vehicleIds or {})
+            local plannedCars = math.min(4, #(caravan.vehicles or {}))
+            if caravan.state == "rendering" then
+                cars = cars + math.max(liveCars, plannedCars)
+                crew = crew + math.max(#(caravan.actorUids or {}), #(caravan.crew or {}))
+            else
+                cars = cars + liveCars
+                crew = crew + #(caravan.actorUids or {})
+            end
+        end
+    end
+    return count, cars, crew
 end
 
 function D.tryRender(caravan, players, now)
     if now < (caravan.nextRenderAtMs or 0) or now < D.renderCooldownUntilMs then return false end
-    local rendered, cars = D.countRendered()
-    if rendered >= D.maxRendered or cars + math.min(2, #(caravan.vehicles or {})) > D.maxCars then return false end
+    local maxRendered = math.max(1, tonumber(D.maxRendered) or A.settings.maxRenderedCaravans or 1)
+    local maxCars = math.max(1, tonumber(D.maxCars) or A.settings.maxRenderedVehicles or 4)
+    local rendered, cars = D.countRendered(caravan.id)
+    if rendered >= maxRendered or cars >= maxCars then return false end
+    local remainingCars = maxCars - cars
+    local plannedUnit1 = math.min(2, math.max(1, #(caravan.vehicles or {})))
+    if rendered > 0 and remainingCars < plannedUnit1 then return false end
+    local maxUnitCars = math.min(2, remainingCars)
     local row, distance = nearestPlayer(players, caravan.x, caravan.y)
     if row == nil or distance > A.settings.renderRadius or distance < A.settings.minSpawnDistance * 0.6 then return false end
     if A.Roads and type(A.Roads.areaLoaded) == "function" and not A.Roads.areaLoaded(caravan.x, caravan.y, 36) then
         caravan.nextRenderAtMs = now + 3000
         return false
     end
-    D.renderCooldownUntilMs = now + 15000
-    local ok, reason = A.Spawn.render(caravan, row.player, A.players(), 1)
+    local _, unitCrew = A.Spawn.unitPlan(caravan, 1, maxUnitCars)
+    local hasHeadroom, headWhy = D.hasSpawnHeadroom(math.max(1, #(unitCrew or {})))
+    if not hasHeadroom then
+        caravan.nextRenderAtMs = now + (headWhy == "spawn_queue_busy" and 3000 or 8000)
+        A.debug("render deferred:", caravan.id, headWhy)
+        return false
+    end
+    local ok, reason = A.Spawn.render(caravan, row.player, A.players(), 1, maxUnitCars)
     if ok then
+        local coolMs = math.max(15000, (tonumber(A.settings.renderCooldownSeconds) or 180) * 1000)
+        D.renderCooldownUntilMs = now + coolMs
         caravan.state = "rendering"
         caravan.renderingAtMs = now
         caravan.renderUnit = 1
@@ -523,6 +629,7 @@ function D.tryRender(caravan, players, now)
         A.debug("rendering", caravan.id, "near", row.key, "at", math.floor(caravan.x), math.floor(caravan.y))
         return true
     end
+    D.renderCooldownUntilMs = now + 15000
     A.metrics.renderRefused = A.metrics.renderRefused + 1
     caravan.renderFailures = (caravan.renderFailures or 0) + 1
     caravan.nextRenderAtMs = now + 20000 * math.min(6, caravan.renderFailures)
@@ -539,7 +646,9 @@ function D.onSpawnOutcome(id, outcome, unit)
         for _, uid in ipairs(outcome.actorUids or {}) do caravan.actorUids[#caravan.actorUids + 1] = uid end
         caravan.units = unit
         caravan.renderFailures = 0
-        if unit == 1 and #(caravan.vehicles or {}) > 2 then
+        local maxCars = math.max(1, tonumber(D.maxCars) or A.settings.maxRenderedVehicles or 4)
+        local _, otherCars = D.countRendered(caravan.id)
+        if unit == 1 and #(caravan.vehicles or {}) > 2 and otherCars + #(caravan.vehicleIds or {}) < maxCars then
             caravan.state = "rendering"
             caravan.pendingUnit = 2
             caravan.unitAtMs = A.now() + 2500
@@ -727,7 +836,7 @@ function D.armAmbush(caravan)
     if #goals < 4 then return end
     local index = 2 + A.rand(#goals - 3)
     local kind = "zombies"
-    if A.settings.allowHostile and A.rand(100) < 40 then kind = "raiders" end
+    if D.allowHostileEffective() and A.rand(100) < 40 then kind = "raiders" end
     caravan.ambush = { kind = kind, goalIndex = index, state = "armed", x = goals[index].x, y = goals[index].y }
 end
 
@@ -1045,10 +1154,42 @@ function D.step(G, caravan, now, dt, players)
         D.tryRender(caravan, players, now)
     elseif state == "rendering" then
         if caravan.pendingUnit == 2 and now >= (caravan.unitAtMs or 0) then
+            local maxCars = math.max(1, tonumber(D.maxCars) or A.settings.maxRenderedVehicles or 4)
+            local _, otherCars = D.countRendered(caravan.id)
+            local remaining2 = maxCars - (otherCars + #(caravan.vehicleIds or {}))
+            if remaining2 < 1 then
+                caravan.pendingUnit = nil
+                caravan.state = "rendered"
+                caravan.renderedAtMs = now
+                caravan.breakdownCheckAtMs = math.max(caravan.breakdownCheckAtMs or 0, now + 60000)
+                caravan.scavengeNextAtMs = math.max(caravan.scavengeNextAtMs or 0, now + 75000)
+                A.metrics.rendered = A.metrics.rendered + 1
+                D.publishDirty = true
+                A.debug("unit 2 skipped (vehicle cap):", caravan.id)
+                return
+            end
+            local maxUnit2 = math.min(2, remaining2)
+            local _, unit2Crew = A.Spawn.unitPlan(caravan, 2, maxUnit2)
+            local okHead, whyHead = D.hasSpawnHeadroom(math.max(1, #(unit2Crew or {})))
+            if not okHead then
+                if whyHead == "spawn_queue_busy" and now - (caravan.renderingAtMs or now) < 30000 then
+                    caravan.unitAtMs = now + 2000
+                    return
+                end
+                caravan.pendingUnit = nil
+                caravan.state = "rendered"
+                caravan.renderedAtMs = now
+                caravan.breakdownCheckAtMs = math.max(caravan.breakdownCheckAtMs or 0, now + 60000)
+                caravan.scavengeNextAtMs = math.max(caravan.scavengeNextAtMs or 0, now + 75000)
+                A.metrics.rendered = A.metrics.rendered + 1
+                D.publishDirty = true
+                A.debug("unit 2 skipped:", caravan.id, whyHead)
+                return
+            end
             caravan.pendingUnit = nil
             local row = nearestPlayer(players, caravan.x, caravan.y)
             local ok, reason = false, "no_player"
-            if row ~= nil then ok, reason = A.Spawn.render(caravan, row.player, A.players(), 2) end
+            if row ~= nil then ok, reason = A.Spawn.render(caravan, row.player, A.players(), 2, maxUnit2) end
             if ok then
                 caravan.renderUnit = 2
                 caravan.renderingAtMs = now
@@ -1082,8 +1223,15 @@ end
 
 -- NEW FEATURE: Event caravans (supply drops, refugees, etc.)
 function D.eventCaravanTick(now, players)
-    if not A.settings.eventCaravans or now < D.eventCheckAtMs then return end
-    D.eventCheckAtMs = now + D.eventEveryMs
+    if not A.settings.eventCaravans then return end
+    local gap = math.max(D.eventEveryMs, (tonumber(A.settings.foundIntervalMinutes) or 15) * 60000)
+    if (tonumber(D.eventCheckAtMs) or 0) == 0 then
+        D.eventCheckAtMs = now + gap
+        return
+    end
+    if now < D.eventCheckAtMs then return end
+    D.eventCheckAtMs = now + gap
+    if A.Ledger.count() >= A.settings.maxCaravans then return end
     if A.rand(100) >= 15 then return end -- 15% chance per check
     local G = D.graph()
     if G == nil then return end
@@ -1093,7 +1241,7 @@ function D.eventCaravanTick(now, players)
     local faction, catalog = D.pickFaction()
     if faction == nil then return end
     local class = (evSpec and evSpec.class) or A.Vehicles.classFor(faction)
-    local maxVehicles = A.settings.maxVehicles
+    local maxVehicles = math.min(A.settings.maxVehicles, A.settings.maxRenderedVehicles or A.settings.maxVehicles)
     if class ~= "military" and class ~= "police" and maxVehicles > 2 then maxVehicles = 2 + A.rand(maxVehicles - 1) end
     local crewCount = A.settings.crewMin + A.rand(A.settings.crewMax - A.settings.crewMin + 1)
     local vehicles, seats = A.Vehicles.convoy(class, crewCount, maxVehicles)
@@ -1163,6 +1311,9 @@ function D.eventCaravanTick(now, players)
     local point = D.offlinePosition(G, caravan)
     if point ~= nil then caravan.x, caravan.y = point.x, point.y end
     A.Ledger.create(caravan)
+    local store = A.Ledger.open()
+    local base = (tonumber(A.settings.foundIntervalMinutes) or 15) * 60000
+    store.nextFoundAtMs = math.max(tonumber(store.nextFoundAtMs) or 0, now + math.floor(base * 0.5))
     A.metrics.founded = A.metrics.founded + 1
     A.metrics.events = A.metrics.events + 1
     A.log("EVENT CARAVAN founded", caravan.id, caravan.name, caravan.callsign, "(" .. eventType .. ", " .. kind .. ", " .. #crew .. " crew, " .. #vehicles .. " car(s))")
@@ -1446,6 +1597,33 @@ function D.livingWorldTick(now, players)
     end
 end
 
+-- Live mid-save response when MaxCaravans is lowered: retire farthest offline
+-- caravans without disturbing rendered convoys or players riding aboard.
+function D.trimExcessOffline(players)
+    local excess = A.Ledger.count() - A.settings.maxCaravans
+    if excess <= 0 then return 0 end
+    local candidates = {}
+    for _, caravan in ipairs(A.Ledger.list()) do
+        if caravan.state == "offline" and caravan.escort == nil and not D.ridersAboard(caravan) then
+            local _, d = nearestPlayer(players or {}, caravan.x or 0, caravan.y or 0)
+            if type(d) ~= "number" or d ~= d then d = math.huge end
+            candidates[#candidates + 1] = { caravan = caravan, dist = d, createdMs = tonumber(caravan.createdMs) or 0 }
+        end
+    end
+    table.sort(candidates, function(a, b)
+        if a.dist ~= b.dist then return a.dist > b.dist end
+        if a.createdMs ~= b.createdMs then return a.createdMs > b.createdMs end
+        return tostring(a.caravan.id) > tostring(b.caravan.id)
+    end)
+    local retired = 0
+    for _, row in ipairs(candidates) do
+        if retired >= excess then break end
+        D.retire(row.caravan, "sandbox_cap_lowered")
+        retired = retired + 1
+    end
+    return retired
+end
+
 function D.tick()
     if not A.authority() then return end
     local now = A.now()
@@ -1457,6 +1635,7 @@ function D.tick()
     if G == nil then return end
     local players = D.playerRows()
     local store = A.Ledger.open()
+    D.trimExcessOffline(players)
     if A.settings.enabled and A.Ledger.count() < A.settings.maxCaravans and now >= (tonumber(store.nextFoundAtMs) or 0) then
         local ok, result = D.found(now, players)
         local base = A.settings.foundIntervalMinutes * 60000

@@ -8,7 +8,7 @@ ALifeCaravans = ALifeCaravans or {}
 local A = ALifeCaravans
 
 A.MOD_ID = "ALifeCaravans"
-A.VERSION = "0.8.3"
+A.VERSION = "0.8.4"
 A.TAG = "[ALC]"
 A.MODULE = "ALifeCaravans"        -- client<->server command module name
 A.MODDATA_ID = "ALifeCaravanId"   -- vehicle ModData key (authoritative side only)
@@ -17,21 +17,26 @@ A.SCHEMA = 2                      -- ledger schema (1 = 0.1.0)
 -- Defaults = the Sandbox defaults in 42/media/sandbox-options.txt.
 A.defaults = {
     enabled = true,
-    maxCaravans = 5,              -- more caravans on the map
-    foundIntervalMinutes = 5,     -- real minutes between new caravans
+    maxCaravans = 3,              -- balanced world caravan cap (1..8)
+    foundIntervalMinutes = 15,    -- real minutes between new caravans (1..480)
+    maxRenderedCaravans = 1,      -- max caravans materialized on the road at once (1..4)
+    maxRenderedVehicles = 4,      -- strict cap on total materialized caravan vehicles at once (1..12)
+    renderCooldownSeconds = 180,  -- min real seconds between materializing convoys near players (15..3600)
+    respectALifePopulationCap = true, -- defer spawning when Project A-Life is at its NPC cap or busy
     cruiseKmh = 35,               -- convoy cruising speed
-    crewMin = 4,
-    crewMax = 8,
+    crewMin = 3,
+    crewMax = 6,
     minVehicles = 2,              -- organized multi-car convoys by default (single cars are driven by A-Life 1.5 CarLife)
-    maxVehicles = 4,              -- cars per caravan (two A-Life arrival units of two cars)
+    maxVehicles = 3,              -- cars per caravan (1..4; 3-4 split into two A-Life arrival units)
     renderRadius = 120,           -- a caravan this close to a player drives for real
     releaseRadius = 200,          -- this far from every player it goes back to the ledger
     minSpawnDistance = 40,        -- never materialise closer than this to a player
-    offlineSpeedPercent = 500,    -- ledger travel speed as % of the cruise speed, far from players (faster sim)
+    offlineSpeedPercent = 250,    -- ledger travel speed as % of the cruise speed, far from players
     tripsPerCaravan = 4,          -- town-to-town trips before the caravan is retired
     haltSeconds = 180,            -- how long a flagged-down caravan waits
     hornHails = true,             -- horn / headlight flashes flag a caravan down
     allowHostile = true,          -- raider/gang caravans (toll, ambush)
+    hostileSharePercent = 30,     -- % target share of hostile/raider caravans when AllowHostile is true
     allowRiders = true,           -- players may hitch a ride
     tradeEnabled = true,
     escortContracts = true,
@@ -207,13 +212,23 @@ function A.refreshSettings()
     local sandbox = type(SandboxVars) == "table" and SandboxVars.ALifeCaravans or nil
     local s = A.settings
     local d = A.defaults
+    local prevInterval = A._lastFoundInterval
     if type(sandbox) ~= "table" then
         for key, value in pairs(d) do s[key] = value end
+        if A.Director ~= nil then
+            A.Director.maxRendered = s.maxRenderedCaravans
+            A.Director.maxCars = s.maxRenderedVehicles
+        end
+        A._lastFoundInterval = s.foundIntervalMinutes
         return false
     end
     s.enabled = sandbox.Enabled ~= false
     s.maxCaravans = A.clamp(sandbox.MaxCaravans, 1, 8, d.maxCaravans)
-    s.foundIntervalMinutes = A.clamp(sandbox.FoundIntervalMinutes, 1, 60, d.foundIntervalMinutes)
+    s.foundIntervalMinutes = A.clamp(sandbox.FoundIntervalMinutes, 1, 480, d.foundIntervalMinutes)
+    s.maxRenderedCaravans = A.clamp(sandbox.MaxRenderedCaravans, 1, 4, d.maxRenderedCaravans)
+    s.maxRenderedVehicles = A.clamp(sandbox.MaxRenderedVehicles, 1, 12, d.maxRenderedVehicles)
+    s.renderCooldownSeconds = A.clamp(sandbox.RenderCooldownSeconds, 15, 3600, d.renderCooldownSeconds)
+    s.respectALifePopulationCap = sandbox.RespectALifePopulationCap ~= false
     s.cruiseKmh = A.clamp(sandbox.CruiseKmh, 10, 70, d.cruiseKmh)
     s.crewMin = A.clamp(sandbox.CrewMin, 2, 12, d.crewMin)
     s.crewMax = math.max(s.crewMin, A.clamp(sandbox.CrewMax, 2, 12, d.crewMax))
@@ -227,6 +242,7 @@ function A.refreshSettings()
     s.haltSeconds = A.clamp(sandbox.HaltSeconds, 30, 600, d.haltSeconds)
     s.hornHails = sandbox.HornHails ~= false
     s.allowHostile = sandbox.AllowHostile ~= false
+    s.hostileSharePercent = A.clamp(sandbox.HostileSharePercent, 0, 100, d.hostileSharePercent)
     s.allowRiders = sandbox.AllowRiders ~= false
     s.tradeEnabled = sandbox.TradeEnabled ~= false
     s.escortContracts = sandbox.EscortContracts ~= false
@@ -261,6 +277,24 @@ function A.refreshSettings()
     s.supplyDropCooldownMinutes = A.clamp(sandbox.SupplyDropCooldownMinutes, 1, 120, d.supplyDropCooldownMinutes)
     s.autoMapMarkers = sandbox.AutoMapMarkers ~= false
     s.requirePoweredRadio = sandbox.RequirePoweredRadio ~= false
+    if A.Director ~= nil then
+        A.Director.maxRendered = s.maxRenderedCaravans
+        A.Director.maxCars = s.maxRenderedVehicles
+    end
+    if prevInterval ~= nil and prevInterval ~= s.foundIntervalMinutes and A.Ledger ~= nil and type(A.Ledger.store) == "table" then
+        local scheduled = tonumber(A.Ledger.store.nextFoundAtMs) or 0
+        if scheduled > 0 then
+            local now = A.now()
+            local base = s.foundIntervalMinutes * 60000
+            if s.foundIntervalMinutes > prevInterval then
+                A.Ledger.store.nextFoundAtMs = math.max(scheduled, now + math.floor(base * 0.7))
+            else
+                A.Ledger.store.nextFoundAtMs = math.min(scheduled, now + math.floor(base * 1.3))
+            end
+            if type(A.Ledger.touch) == "function" then A.Ledger.touch() end
+        end
+    end
+    A._lastFoundInterval = s.foundIntervalMinutes
     return true
 end
 

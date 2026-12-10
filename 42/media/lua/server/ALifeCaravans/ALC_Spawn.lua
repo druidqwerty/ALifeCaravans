@@ -424,14 +424,15 @@ end
 
 -- Scripts and crew of a render unit (1: cars 1-2, 2: cars 3-4). The crew is
 -- shared between the units in proportion to their seats, at least a driver per car.
-function S.unitPlan(caravan, unit)
+function S.unitPlan(caravan, unit, maxUnitCars)
     local scripts, crew = {}, {}
     local all = {}
     for _, name in ipairs(caravan.vehicles or {}) do
         if A.Vehicles.valid(name) then all[#all + 1] = name end
     end
+    local capCars = math.max(1, math.min(2, math.floor(tonumber(maxUnitCars) or 2)))
     local first = unit == 2 and 3 or 1
-    for index = first, math.min(#all, first + 1) do scripts[#scripts + 1] = all[index] end
+    for index = first, math.min(#all, first + capCars - 1) do scripts[#scripts + 1] = all[index] end
     local unitSeats, totalSeats, unit1Seats = 0, 0, 0
     for index, name in ipairs(all) do
         local n = A.Vehicles.seats(name)
@@ -471,19 +472,19 @@ end
 -- Try to put a render unit of the caravan on the road. Unit 1 starts near the
 -- ledger position; unit 2 starts behind the last car of unit 1. Returns true
 -- when A-Life accepted the crew request (the outcome arrives through watchGroup).
-function S.render(caravan, player, players, unit)
+function S.render(caravan, player, players, unit, maxUnitCars)
     unit = unit or 1
     local p = P()
     local ok, reason = S.ready()
     if not ok then return false, reason end
     if not S.installed and not S.install() then return false, "hooks_not_installed" end
-    local scripts, crew, _, perCar = S.unitPlan(caravan, unit)
+    local scripts, crew, _, perCar = S.unitPlan(caravan, unit, maxUnitCars)
     if #scripts == 0 then
         if unit == 2 then return false, "no_unit_2" end
         local name = A.Vehicles.pick(caravan.class or "civilian", A.randFloat())
         if name == nil then return false, "no_vehicle_script" end
         caravan.vehicles = { name }
-        scripts, crew, _, perCar = S.unitPlan(caravan, unit)
+        scripts, crew, _, perCar = S.unitPlan(caravan, unit, maxUnitCars)
     end
     if #crew == 0 then return false, "no_crew" end
     local scene = A.Roads.scene(player)
@@ -1208,6 +1209,10 @@ end
 function S.ambush(caravan, kind, x, y, player)
     local p = P()
     if kind == "raiders" then
+        if A.Director ~= nil and type(A.Director.hasSpawnHeadroom) == "function" then
+            local okHead, whyHead = A.Director.hasSpawnHeadroom(4)
+            if not okHead then return false, whyHead or "alife_population_cap" end
+        end
         local rules = p and p.FactionSpawnRules
         local catalog = p and p.Catalog and p.Catalog.current
         local outlaw

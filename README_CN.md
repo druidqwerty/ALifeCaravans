@@ -8,7 +8,20 @@
 
 免费开源。代码在 AI 辅助下编写，方向把控、测试与时间投入由作者本人完成。[在 Boosty 上支持模组开发](https://boosty.to/lrgpp)。
 
-> **0.8.3 — Project A-Life 1.5.4 稳定性修复：彻底消除控制台重复刷屏报错 `KahluaException: A teammate is no longer loaded.`（`ALifeDrivingCrew.lua:55` / `ALifeDrivingLifecycle.lua:393` / `ALC_Spawn.lua`），加固乘客卸载后的 `S.recrew` 恢复逻辑，并修复非车队载具生成的参数透传。**
+> **0.8.4 — 刷新频率与大型整合包防过载控制 + PZ 42.23 Pre-Release / Project A-Life 1.5.4 兼容性更新：新增 5 项即时生效沙盒选项（`MaxRenderedCaravans`、`MaxRenderedVehicles`、`RenderCooldownSeconds`、`HostileSharePercent`、`RespectALifePopulationCap`），将 `FoundIntervalMinutes` 上限扩展至 480 分钟并调低默认负载，修复特殊车队与第二编组超限问题，并适配 PZ 42.23 腰带对讲机检测。**
+
+## 0.8.4 更新内容
+
+- **新增即时生效的刷新频率与大型整合包负载控制（`sandbox-options.txt`、`00_ALC_Core.lua`、`ALC_Director.lua`、`ALC_Spawn.lua`，EN/RU/CN/CH）：**
+  - `MaxRenderedCaravans`（`1–4`，默认 `1`，原硬编码为 `3`）：限制同时在玩家附近道路上实体化的最大车队数，其余车队留在轻量后台账本中等待。
+  - `MaxRenderedVehicles`（`1–12`，默认 `4`，原硬编码 `8` 且第二编组可能溢出）：道路上同时加载的车队车辆总数硬上限。
+  - `RenderCooldownSeconds`（`15–3600`，默认 `180`，原硬编码 `15` 秒）：两支车队在玩家附近实体出现之间的最少现实冷却秒数（车队离开后亦保留一半冷却缓冲）。
+  - `HostileSharePercent`（`0–100`，默认 `30`）：在启用敌对车队时控制掠夺者/敌对车队的目标占比，避免 Project A-Life 前期 4 倍敌对权重导致满街土匪车队。
+  - `RespectALifePopulationCap`（默认开启）：当 Project A-Life 已达到活跃 NPC 上限或 `DebugService.queue` 正在生成其他小队时自动延后车队实体化与掠夺者伏击，防止重度整合包因瞬时加载过载而卡顿或崩溃。
+  - 将 `FoundIntervalMinutes` 范围扩展至 `1–480` 分钟并采用更平缓的默认值（`MaxCaravans = 3`、`FoundIntervalMinutes = 15`、`MaxVehicles = 3`、`Crew = 3–6`、`OfflineSpeedPercent = 250`）；存档中途调低 `MaxCaravans` 会自动解散多余后台车队。
+- **兼容性与稳定性修复（`ALC_Director.lua`、`09_ALC_Radio.lua`）：**
+  - 修复 `D.eventCaravanTick` 忽略 `MaxCaravans` 且在读档首帧即触发的问题；修复 `D.countRendered` 未计入正在实体化车队的计划车辆数的问题；遵循 Project A-Life 的全局 `hostileEnabled = false` 开关。
+  - 完成 **Project Zomboid 42.22.2 / 42.23.0-RC3 Pre-Release**（`ALifeCaravans` 模组 ID 完全符合 `ModStorage` 规范、无违禁文件 I/O，并新增 `getAttachedItems()` 腰带对讲机扫描）与 **Project A-Life 1.5.4**（40/40 API 钩子全部匹配）兼容性核验。
 
 ## 0.8.3 更新内容
 

@@ -164,8 +164,8 @@ local function inspectDevice(device, sourceKind)
     local channel = tonumber(safeCall(dd, "getChannel")) or R.frequency()
     local deviceName = tostring(safeCall(dd, "getDeviceName") or safeCall(device, "getName") or "Radio")
     -- Vanilla PZ automatically turns off unequipped inventory radios to save battery;
-    -- carrying a powered walkie-talkie in inventory/hands counts as active when using the radio UI.
-    local active = (turnedOn or sourceKind == "inventory" or sourceKind == "hand") and hasPower
+    -- carrying a powered walkie-talkie in inventory/hands/belt (PZ 42.23+) counts as active when using the radio UI.
+    local active = (turnedOn or sourceKind == "inventory" or sourceKind == "hand" or sourceKind == "belt") and hasPower
     return {
         device = device,
         deviceData = dd,
@@ -205,6 +205,22 @@ function R.scanPlayerRadios(player)
 
     consider(safeCall(player, "getPrimaryHandItem"), "hand")
     consider(safeCall(player, "getSecondaryHandItem"), "hand")
+
+    -- PZ 42.23+ allows using walkie-talkies directly from belt/hotbar attached slots.
+    local attached = safeCall(player, "getAttachedItems")
+    if attached ~= nil and type(attached.size) == "function" then
+        local count = tonumber(safeCall(attached, "size")) or 0
+        for i = 0, count - 1 do
+            local item = safeCall(attached, "getItemByIndex", i)
+            if item == nil then
+                local slotEntry = safeCall(attached, "get", i)
+                item = safeCall(slotEntry, "getItem") or slotEntry
+            end
+            if item ~= nil and ((type(instanceof) == "function" and instanceof(item, "Radio")) or type(item.getDeviceData) == "function") then
+                consider(item, "belt")
+            end
+        end
+    end
 
     local inv = safeCall(player, "getInventory")
     local items = inv and safeCall(inv, "getItems") or nil

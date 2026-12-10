@@ -8,7 +8,22 @@ Faction caravans for [Project A-Life [ALIFE NPCS]](https://steamcommunity.com/sh
 
 Free and open source. The code is developed with AI; direction, testing and time are mine. [Support the mods on Boosty](https://boosty.to/lrgpp).
 
-> **0.8.3 — Compatibility & stability fix for Project A-Life 1.5.4: eliminates recurring `KahluaException: A teammate is no longer loaded.` console spam (`ALifeDrivingCrew.lua:55` / `ALifeDrivingLifecycle.lua:393` / `ALC_Spawn.lua`), hardens `S.recrew` against dehydrated/unloaded passengers, and preserves varargs for non-caravan A-Life vehicle arrivals.**
+> **0.8.4 — Spawn frequency & heavy-modpack load controls + PZ 42.23 Pre-Release / Project A-Life 1.5.4 compatibility: adds 5 live Sandbox options (`MaxRenderedCaravans`, `MaxRenderedVehicles`, `RenderCooldownSeconds`, `HostileSharePercent`, `RespectALifePopulationCap`), expands `FoundIntervalMinutes` to 1–480 min with calmer defaults, fixes `eventCaravanTick` & Unit-2 vehicle-cap overflow, and adds PZ 42.23 belt walkie-talkie detection.**
+
+## New in 0.8.4
+
+- **New live Sandbox frequency & heavy-modpack load controls (`sandbox-options.txt`, `00_ALC_Core.lua`, `ALC_Director.lua`, `ALC_Spawn.lua`, EN/RU/CN/CH):**
+  - `MaxRenderedCaravans` (`1–4`, default `1`, previously hardcoded `3`): limits how many caravans materialize near players simultaneously while others wait in the lightweight offline ledger.
+  - `MaxRenderedVehicles` (`1–12`, default `4`, previously hardcoded `8` with Unit-2 overflow): strict hard cap on total materialized caravan vehicles on the road at once (also enforced in `D.found` and across Unit 1 / Unit 2).
+  - `RenderCooldownSeconds` (`15–3600`, default `180`, previously hardcoded `15` s): minimum real-time pause between caravan encounters near players (plus half-cooldown breathing room after a convoy leaves).
+  - `HostileSharePercent` (`0–100`, default `30`): controls the target share of hostile raider caravans when `AllowHostile` is enabled (prevents Project A-Life's early-game 4× hostile weight from flooding roads with bandits).
+  - `RespectALifePopulationCap` (default `true`): defers caravan materialization and raider ambushes cleanly in the offline ledger whenever Project A-Life is at its active NPC cap (`Population.capacityUsed` vs `Settings.current.maximumHostileActors`) or has a busy `DebugService.queue`, preventing spawn spikes and crashes in heavy modpacks.
+  - Expanded `FoundIntervalMinutes` from `1–60` to `1–480` minutes (up to 8 real hours) and dialed defaults to calmer values (`MaxCaravans = 3`, `FoundIntervalMinutes = 15`, `MaxVehicles = 3`, `Crew = 3–6`, `OfflineSpeedPercent = 250`). Lowering `MaxCaravans` or changing `FoundIntervalMinutes` mid-save now applies live within 2 seconds.
+- **Spawn-burst bugfixes & compatibility (`ALC_Director.lua`, `09_ALC_Radio.lua`):**
+  - Fixed `D.eventCaravanTick` ignoring `MaxCaravans` and rolling on the very first tick after load; event checks now respect `MaxCaravans`, scale with `FoundIntervalMinutes`, and avoid double-founding with regular caravans.
+  - Fixed `D.countRendered` to include planned vehicles of in-flight `"rendering"` caravans so concurrent renders cannot exceed `MaxRenderedVehicles`.
+  - Respected Project A-Life's global `Settings.current.hostileEnabled == false` in `D.factionRows` and `D.armAmbush`.
+  - Audited against **Project Zomboid 42.22.2 / 42.23.0-RC3 Pre-Release** (`ModStorage`-compliant `ALifeCaravans` ID, zero forbidden file I/O, added belt/hotbar `getAttachedItems()` walkie-talkie scan in `09_ALC_Radio.lua`) and **Project A-Life 1.5.4** (all 40/40 API hook targets verified).
 
 ## New in 0.8.3
 
