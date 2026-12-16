@@ -7,7 +7,15 @@
 --     resetting premature boardPrepared flags while the driver is still outside.
 require "ALifeCaravans/00_ALC_Core"
 local A = ALifeCaravans
-local F = { spVehicles = {}, spLeases = {} }
+local F = {
+    spVehicles = {},
+    spLeases = {},
+    godModBlockedUntil = 0,
+    nextCrashArmAt = 0,
+    cgWasHolding = false,
+    nextFallbackProbeAt = 0,
+    crashFallback = { held = false, lastSeen = 0, nextScan = 0, started = false, dataKey = "ALifeCaravansCrashGuard" },
+}
 A.Physics = F
 
 function F.ridersAllowed(v)
@@ -106,16 +114,211 @@ function F.isSeatedInVehicle(body, v)
     return false, nil, nil
 end
 
+function F.crashDamageOption()
+    if type(getSandboxOptions) ~= "function" then return nil end
+    local ok, options = pcall(getSandboxOptions)
+    if not ok or options == nil or type(options.getOptionByName) ~= "function" then return nil end
+    local okOpt, option = pcall(options.getOptionByName, options, "PlayerDamageFromCrash")
+    if not okOpt or option == nil or type(option.getValue) ~= "function" or type(option.setValue) ~= "function" then
+        return nil
+    end
+    return option
+end
+
+function F.crashFallbackStore()
+    if type(ModData) ~= "table" or type(ModData.getOrCreate) ~= "function" then return nil end
+    local ok, store = pcall(ModData.getOrCreate, F.crashFallback.dataKey)
+    if ok and type(store) == "table" then return store end
+    return nil
+end
+
+-- PZ Build 42.23 removed the 2-argument IsoGameCharacter.setGodMod(boolean, boolean)
+-- overload (leaving only setGodMod(boolean)), gated setGodMod on Role.hasCapability
+-- (false for IsoZombie NPCs on non-debug MP servers), and gated PlayerCheats on
+-- Core.debug || client || server (no-op in non-debug SP). Prefer 1-arg setInvulnerable
+-- first, fall back to 1-arg setGodMod, and never call setGodMod after setInvulnerable
+-- already succeeded (which would unset GOD_MODE on MP servers).
+function F.setBodyGodMod(body, enabled)
+    if not body then return false end
+    local wanted = enabled == true
+    local hasCheck = type(body.isGodMod) == "function"
+    if hasCheck then
+        local okCur, cur = pcall(body.isGodMod, body)
+        if okCur and cur == wanted then return true end
+    end
+    if wanted and hasCheck and A.now() < (F.godModBlockedUntil or 0) then
+        return false
+    end
+    local sawFalseCheck = false
+    if type(body.setInvulnerable) == "function" then
+        local okSet = pcall(body.setInvulnerable, body, wanted)
+        if hasCheck then
+            local okAfter, after = pcall(body.isGodMod, body)
+            if okAfter and after == wanted then return true end
+            if okAfter and after == false then sawFalseCheck = true end
+        elseif okSet then
+            return true
+        end
+    end
+    if type(body.setGodMod) == "function" then
+        local okSet = pcall(body.setGodMod, body, wanted)
+        if hasCheck then
+            local okAfter, after = pcall(body.isGodMod, body)
+            if okAfter and after == wanted then return true end
+            if okAfter and after == false then sawFalseCheck = true end
+        elseif okSet then
+            return true
+        end
+    end
+    if wanted and hasCheck and sawFalseCheck then
+        F.godModBlockedUntil = A.now() + 5000
+    end
+    return false
+end
+
+function F.armCrashGuard(reason)
+    if isClient() then return true end
+    local now = A.now()
+    local cg = ProjectALife and ProjectALife.CrashGuard
+    if type(cg) == "table" and type(cg.arm) == "function" then
+        local dropped = F.cgWasHolding == true and cg.holding ~= true
+        if dropped or now >= (F.nextCrashArmAt or 0) then
+            F.nextCrashArmAt = now + 500
+            pcall(cg.arm, reason or "caravan")
+            F.cgWasHolding = cg.holding == true
+        end
+        return true
+    end
+    F.cgWasHolding = false
+    -- Fallback for PZ 42.23+ non-debug SP running an older Project A-Life build
+    -- without ProjectALife.CrashGuard: temporarily hold PlayerDamageFromCrash off
+    -- while bodiless NPCs remain seated and restore it once all seats are clear.
+    local fb = F.crashFallback
+    fb.lastSeen = now
+    if fb.held then return true end
+    if now < (F.nextFallbackProbeAt or 0) then return true end
+    local option = F.crashDamageOption()
+    if option == nil then
+        F.nextFallbackProbeAt = now + 1000
+        return false
+    end
+    local okVal, cur = pcall(option.getValue, option)
+    if not okVal then
+        F.nextFallbackProbeAt = now + 1000
+        return false
+    end
+    if cur == false then
+        F.nextFallbackProbeAt = now + 1000
+        return true
+    end
+    if cur ~= true then
+        F.nextFallbackProbeAt = now + 1000
+        return false
+    end
+    local store = F.crashFallbackStore()
+    if store ~= nil then store.held = true end
+    pcall(option.setValue, option, false)
+    local okAfter, after = pcall(option.getValue, option)
+    if okAfter and after == false then
+        fb.held = true
+        F.nextFallbackProbeAt = 0
+        A.debug("fallback crash damage guard armed:", tostring(reason or "caravan"))
+        return true
+    end
+    if store ~= nil then store.held = nil end
+    F.nextFallbackProbeAt = now + 1000
+    return false
+end
+
+function F.hasSeatedBodilessNpc()
+    local cell = type(getCell) == "function" and getCell() or nil
+    local list = cell and type(cell.getVehicles) == "function" and cell:getVehicles() or nil
+    if not list then return false end
+    local found = false
+    local function inspect(v)
+        if found or v == nil then return end
+        local seats = type(v.getMaxPassengers) == "function" and v:getMaxPassengers() or 0
+        for seat = 0, math.max(0, seats - 1) do
+            local body = type(v.getCharacter) == "function" and v:getCharacter(seat) or nil
+            if body ~= nil and not instanceof(body, "IsoPlayer") then
+                local noBodyDamage = type(body.getBodyDamage) ~= "function" or body:getBodyDamage() == nil
+                if noBodyDamage then
+                    found = true
+                    return
+                end
+            end
+        end
+    end
+    pcall(function()
+        if type(list.iterator) == "function" then
+            local it = list:iterator()
+            while it and it:hasNext() and not found do
+                inspect(it:next())
+            end
+        elseif type(list.size) == "function" and type(list.get) == "function" then
+            for i = 0, list:size() - 1 do
+                if found then break end
+                inspect(list:get(i))
+            end
+        end
+    end)
+    return found
+end
+
+function F.restoreCrashDamageOption(cgHolding)
+    if cgHolding then return true end
+    local option = F.crashDamageOption()
+    if option == nil then return false end
+    local okSet = pcall(option.setValue, option, true)
+    local okVal, val = pcall(option.getValue, option)
+    return okSet and okVal and val == true
+end
+
+function F.tickCrashFallback(now)
+    if isClient() then return end
+    local fb = F.crashFallback
+    if now < (fb.nextScan or 0) then return end
+    fb.nextScan = now + 1000
+    local cg = ProjectALife and ProjectALife.CrashGuard
+    local cgHolding = type(cg) == "table" and cg.holding == true
+    if not fb.started then
+        local store = F.crashFallbackStore()
+        if store ~= nil and store.held == true and not fb.held then
+            if F.restoreCrashDamageOption(cgHolding) then
+                store.held = nil
+                fb.started = true
+                F.nextFallbackProbeAt = 0
+            end
+        else
+            fb.started = true
+        end
+    end
+    if not fb.held then return end
+    if F.hasSeatedBodilessNpc() then
+        fb.lastSeen = now
+    elseif now - (fb.lastSeen or 0) >= 4000 then
+        if F.restoreCrashDamageOption(cgHolding) then
+            local store = F.crashFallbackStore()
+            if store ~= nil then store.held = nil end
+            fb.held = false
+            F.nextFallbackProbeAt = 0
+            A.debug("fallback crash damage guard restored")
+        end
+    end
+end
+
 function F.syncBodyCrashGuard(body, v, active)
-    if not body or instanceof(body, "IsoPlayer") or type(body.setGodMod) ~= "function" then return end
+    if isClient() then return end
+    if not body or instanceof(body, "IsoPlayer") then return end
+    if type(body.setInvulnerable) ~= "function" and type(body.setGodMod) ~= "function" then return end
     local noBodyDamage = type(body.getBodyDamage) ~= "function" or body:getBodyDamage() == nil
     if not noBodyDamage then return end
     local inCar, car, seat = F.isSeatedInVehicle(body, v)
     local dead = false
     pcall(function() dead = type(body.isDead) == "function" and body:isDead() == true end)
     if inCar and dead then
-        -- Java's setGodMod(true, true) is a no-op when isDead() is true, whereas
-        -- setInvulnerable(true) calls setGodModCheat(true) unconditionally, and
+        -- Java's setGodMod(true) is a no-op when isDead() is true, whereas
+        -- setInvulnerable(true) updates GOD_MODE unconditionally, and
         -- BaseVehicle.damagePlayers does not check isDead(). Eject dead bodiless
         -- occupants immediately (and fallback to setInvulnerable if still seated).
         pcall(function()
@@ -149,14 +352,11 @@ function F.syncBodyCrashGuard(body, v, active)
         end)
     end
     if guard or active == false or dead then
-        local already = false
-        pcall(function()
-            already = type(body.isGodMod) == "function" and body:isGodMod() == guard
-        end)
-        if not already then
-            pcall(body.setGodMod, body, guard, true)
-            if type(body.setInvulnerable) == "function" then
-                pcall(body.setInvulnerable, body, guard)
+        local applied = F.setBodyGodMod(body, guard)
+        if guard then
+            local cg = ProjectALife and ProjectALife.CrashGuard
+            if (type(cg) == "table" and type(cg.arm) == "function") or not applied then
+                F.armCrashGuard("caravan")
             end
         end
     end
@@ -505,6 +705,7 @@ function F.guardCellVehicles()
         end
     end
     local now = A.now()
+    F.tickCrashFallback(now)
     if now < (F.nextCellGuardAt or 0) then return end
     F.nextCellGuardAt = now + 150
     local cell = type(getCell) == "function" and getCell() or nil

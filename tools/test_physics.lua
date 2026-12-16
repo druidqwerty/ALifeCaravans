@@ -28,7 +28,11 @@ return function(check)
         function n:getOnlineID() return self.onlineId or -1 end
     function n:getBodyDamage() return self.bodyDamage end
     function n:getMoodles() return self.moodles end
-    function n:setGodMod(g, force) self.godArgs = { g = g, force = force } end
+    function n:setGodMod(...)
+        local argc = select("#", ...)
+        assert(argc == 1, "PZ 42.23 setGodMod expects 1 argument, got " .. tostring(argc))
+        self.godArgs = { g = (...), argc = argc }
+    end
         function n:getX() return self.x or 0 end
         function n:getY() return self.y or 0 end
         function n:getZ() return self.z or 0 end
@@ -235,7 +239,7 @@ return function(check)
     v.seats[0], v.seats[1] = driver, rider
     check("invited hitchhiker permits parked-brake release", attempt() and physicsUpdates == 2 and v.force == 80)
     check("SP real seated driving crew requests vanilla wake", v.physicsActive == true and v.wakeCalls >= 1)
-    check("bodiless driver gets forced godMod crash guard while driving", driver.godArgs and driver.godArgs.g == true and driver.godArgs.force == true)
+    check("bodiless driver gets 1-arg godMod crash guard while driving (PZ 42.23)", driver.godArgs and driver.godArgs.g == true and driver.godArgs.argc == 1)
     check("embodied rider left without crash guard", rider.godArgs == nil)
     local wakes = v.wakeCalls
     A.Physics.ensureSP(s, entry)
@@ -257,6 +261,255 @@ return function(check)
     v.failAuth = nil
     local before = acquired
     check("SP exception is latched per session", not A.Physics.ensureSP(s, entry) and acquired == before)
+
+    -- PZ 42.23 & Project A-Life 1.5.6 crash guard regressions
+    local savedCrashGuard = ProjectALife.CrashGuard
+    local savedGetSandbox = getSandboxOptions
+    local savedCell = getCell
+    local savedModData = ModData
+    local savedNow = A.now
+    local fakeNow = 100000
+    A.now = function() return fakeNow end
+    A.Physics.godModBlockedUntil = 0
+    A.Physics.nextCrashArmAt = 0
+    A.Physics.cgWasHolding = false
+    A.Physics.nextFallbackProbeAt = 0
+
+    -- 0. MP Client must never mutate GOD_MODE or local seats in syncBodyCrashGuard
+    local cliCalls = 0
+    local cliNpc = {
+        god = false, vehicle = v,
+        isDead = function() return false end,
+        getBodyDamage = function() return nil end,
+        getVehicle = function(self) return self.vehicle end,
+        isGodMod = function(self) return self.god end,
+        setInvulnerable = function(self, val) cliCalls = cliCalls + 1 self.god = val == true end,
+        setGodMod = function(self, val) cliCalls = cliCalls + 1 self.god = val == true end,
+    }
+    isClient = function() return true end
+    A.Physics.syncBodyCrashGuard(cliNpc, v, true)
+    check("MP client never toggles GOD_MODE in syncBodyCrashGuard", cliCalls == 0 and cliNpc.god == false)
+    isClient = function() return false end
+
+    -- 1. Strict 1-arg setGodMod + non-debug MP server setInvulnerable precedence
+    --    (calling setGodMod(true) after setInvulnerable(true) on IsoZombie clears GOD_MODE via Role.hasCapability)
+    isServer = function() return true end
+    local mpCalls = { inv = 0, god = 0 }
+    local mpNpc = {
+        god = false, vehicle = v,
+        isDead = function() return false end,
+        getBodyDamage = function() return nil end,
+        getVehicle = function(self) return self.vehicle end,
+        isGodMod = function(self) return self.god end,
+        setInvulnerable = function(self, ...)
+            local argc = select("#", ...)
+            assert(argc == 1, "setInvulnerable expects 1 argument, got " .. tostring(argc))
+            mpCalls.inv = mpCalls.inv + 1
+            self.god = (...) == true
+        end,
+        setGodMod = function(self, ...)
+            local argc = select("#", ...)
+            assert(argc == 1, "PZ 42.23 setGodMod expects 1 argument, got " .. tostring(argc))
+            mpCalls.god = mpCalls.god + 1
+            -- Simulate Role.hasCapability == false for IsoZombie on MP server
+            self.god = false
+        end,
+    }
+    ProjectALife.CrashGuard = nil
+    A.Physics.syncBodyCrashGuard(mpNpc, v, true)
+    check("PZ 42.23 MP server uses setInvulnerable without clobbering via setGodMod",
+        mpNpc.god == true and mpCalls.inv == 1 and mpCalls.god == 0,
+        string.format("god=%s inv=%d godCalls=%d", tostring(mpNpc.god), mpCalls.inv, mpCalls.god))
+    mpNpc.vehicle = nil
+    v.seats[0], v.seats[1] = nil, nil
+    A.Physics.syncBodyCrashGuard(mpNpc, v, false)
+    check("PZ 42.23 MP server clears godMod via setInvulnerable on exit",
+        mpNpc.god == false and mpCalls.inv == 2 and mpCalls.god == 0)
+    isServer = function() return false end
+
+    -- 1b. setBodyGodMod edge cases: broken proxy must not poison godModBlockedUntil;
+    --     failing setInvulnerable without isGodMod must fall back to 1-arg setGodMod
+    local brokenProxy = {
+        isGodMod = function() error("stale java object") end,
+        setInvulnerable = function() error("stale java object") end,
+        setGodMod = function() error("stale java object") end,
+    }
+    A.Physics.godModBlockedUntil = 0
+    A.Physics.setBodyGodMod(brokenProxy, true)
+    check("broken isGodMod proxy does not poison global godModBlockedUntil", A.Physics.godModBlockedUntil == 0)
+
+    local fallbackGodVal = nil
+    local throwingInvNpc = {
+        setInvulnerable = function() error("unsupported") end,
+        setGodMod = function(_, val, extra)
+            assert(extra == nil, "setGodMod expects 1 argument")
+            fallbackGodVal = val
+        end,
+    }
+    check("setBodyGodMod falls back to 1-arg setGodMod when setInvulnerable throws without isGodMod",
+        A.Physics.setBodyGodMod(throwingInvNpc, true) == true and fallbackGodVal == true)
+
+    -- 2. PZ 42.23 non-debug SP (PlayerCheats.isCheatAllowed() == false):
+    --    isGodMod() stays false, CrashGuard.arm is called, and repeated ticks are throttled with 0 arity errors
+    local cgArms = 0
+    ProjectALife.CrashGuard = {
+        holding = false,
+        arm = function(why)
+            cgArms = cgArms + 1
+            ProjectALife.CrashGuard.holding = true
+            ProjectALife.CrashGuard.lastWhy = why
+            return true
+        end,
+    }
+    local spCalls = { inv = 0, god = 0, arityErrors = 0 }
+    local spNpc = {
+        vehicle = v,
+        isDead = function() return false end,
+        getBodyDamage = function() return nil end,
+        getVehicle = function(self) return self.vehicle end,
+        isGodMod = function() return false end, -- non-debug SP always returns false
+        setInvulnerable = function(_, ...)
+            if select("#", ...) ~= 1 then spCalls.arityErrors = spCalls.arityErrors + 1 error("Expected 1 argument, got " .. tostring(select("#", ...))) end
+            spCalls.inv = spCalls.inv + 1
+        end,
+        setGodMod = function(_, ...)
+            if select("#", ...) ~= 1 then spCalls.arityErrors = spCalls.arityErrors + 1 error("Expected 1 argument, got " .. tostring(select("#", ...))) end
+            spCalls.god = spCalls.god + 1
+        end,
+    }
+    A.Physics.godModBlockedUntil = 0
+    A.Physics.nextCrashArmAt = 0
+    A.Physics.cgWasHolding = false
+    for tick = 1, 10 do
+        fakeNow = fakeNow + 16
+        A.Physics.syncBodyCrashGuard(spNpc, v, true)
+    end
+    check("PZ 42.23 non-debug SP arms ProjectALife.CrashGuard with 0 arity errors and throttles godMod probes",
+        spCalls.arityErrors == 0 and spCalls.inv == 1 and spCalls.god == 1 and cgArms == 1 and ProjectALife.CrashGuard.lastWhy == "caravan",
+        string.format("err=%d inv=%d god=%d cg=%d", spCalls.arityErrors, spCalls.inv, spCalls.god, cgArms))
+
+    -- 2b. Dropping CrashGuard.holding (true -> false) re-arms immediately; alreadyOff (holding stays false) stays throttled
+    ProjectALife.CrashGuard.holding = false
+    fakeNow = fakeNow + 16
+    A.Physics.syncBodyCrashGuard(spNpc, v, true)
+    check("CrashGuard.holding true->false transition re-arms immediately", cgArms == 2 and ProjectALife.CrashGuard.holding == true)
+
+    local alreadyOffCalls = 0
+    ProjectALife.CrashGuard = {
+        holding = false,
+        arm = function()
+            alreadyOffCalls = alreadyOffCalls + 1
+            return true -- simulates PlayerDamageFromCrash already false: holding stays false
+        end,
+    }
+    A.Physics.nextCrashArmAt = 0
+    A.Physics.cgWasHolding = false
+    for tick = 1, 10 do
+        fakeNow = fakeNow + 16
+        A.Physics.syncBodyCrashGuard(spNpc, v, true)
+    end
+    check("CrashGuard.arm stays throttled when PlayerDamageFromCrash is already false (holding stays false)",
+        alreadyOffCalls == 1, tostring(alreadyOffCalls))
+
+    -- 3. PZ 42.23 non-debug SP fallback when ProjectALife.CrashGuard is absent (older A-Life build)
+    ProjectALife.CrashGuard = nil
+    local crashOptVal = true
+    local refuseOptWrite = false
+    local optProbes = 0
+    local fakeOpt = {
+        getValue = function() optProbes = optProbes + 1 return crashOptVal end,
+        setValue = function(_, val) if not refuseOptWrite then crashOptVal = val end end,
+    }
+    local fakeModStores = {}
+    ModData = {
+        getOrCreate = function(key)
+            fakeModStores[key] = fakeModStores[key] or {}
+            return fakeModStores[key]
+        end,
+    }
+    getSandboxOptions = function()
+        return { getOptionByName = function(_, name) return name == "PlayerDamageFromCrash" and fakeOpt or nil end }
+    end
+    local cellCars = { v }
+    v.seats[0] = spNpc
+    getCell = function()
+        return {
+            getVehicles = function()
+                local idx = 0
+                return {
+                    iterator = function()
+                        return {
+                            hasNext = function() return idx < #cellCars end,
+                            next = function() idx = idx + 1 return cellCars[idx] end,
+                        }
+                    end,
+                }
+            end,
+        }
+    end
+    A.Physics.godModBlockedUntil = 0
+    A.Physics.nextFallbackProbeAt = 0
+    A.Physics.crashFallback = { held = false, lastSeen = 0, nextScan = 0, started = true, dataKey = "ALifeCaravansCrashGuard" }
+    A.Physics.syncBodyCrashGuard(spNpc, v, true)
+    check("fallback holds PlayerDamageFromCrash off and records ModData store.held",
+        crashOptVal == false and A.Physics.crashFallback.held == true and fakeModStores.ALifeCaravansCrashGuard.held == true)
+    v.seats[0] = nil
+    spNpc.vehicle = nil
+    refuseOptWrite = true
+    fakeNow = fakeNow + 5000
+    A.Physics.tickCrashFallback(fakeNow)
+    check("fallback keeps held flag if option restore fails so it retries",
+        crashOptVal == false and A.Physics.crashFallback.held == true and fakeModStores.ALifeCaravansCrashGuard.held == true)
+    refuseOptWrite = false
+    fakeNow = fakeNow + 1500
+    A.Physics.tickCrashFallback(fakeNow)
+    check("fallback restores PlayerDamageFromCrash and clears store.held once write succeeds",
+        crashOptVal == true and A.Physics.crashFallback.held == false and fakeModStores.ALifeCaravansCrashGuard.held == nil)
+
+    -- 3b. Startup recovery after crash/quit with ModData store.held == true
+    crashOptVal = false
+    fakeModStores.ALifeCaravansCrashGuard.held = true
+    A.Physics.nextFallbackProbeAt = fakeNow + 5000
+    A.Physics.crashFallback = { held = false, lastSeen = 0, nextScan = 0, started = false, dataKey = "ALifeCaravansCrashGuard" }
+    refuseOptWrite = true
+    fakeNow = fakeNow + 1500
+    A.Physics.tickCrashFallback(fakeNow)
+    check("startup crash recovery retries when option write fails",
+        crashOptVal == false and fakeModStores.ALifeCaravansCrashGuard.held == true and A.Physics.crashFallback.started == false)
+    refuseOptWrite = false
+    fakeNow = fakeNow + 1500
+    A.Physics.tickCrashFallback(fakeNow)
+    check("startup crash recovery restores PlayerDamageFromCrash, clears store.held, and resets nextFallbackProbeAt",
+        crashOptVal == true and fakeModStores.ALifeCaravansCrashGuard.held == nil and A.Physics.crashFallback.started == true and A.Physics.nextFallbackProbeAt == 0)
+
+    -- 3c. Fallback must not override PlayerDamageFromCrash=false and must throttle repeated probes
+    crashOptVal = false
+    optProbes = 0
+    v.seats[0] = spNpc
+    spNpc.vehicle = v
+    A.Physics.nextFallbackProbeAt = 0
+    for tick = 1, 10 do
+        fakeNow = fakeNow + 16
+        A.Physics.syncBodyCrashGuard(spNpc, v, true)
+    end
+    v.seats[0] = nil
+    spNpc.vehicle = nil
+    fakeNow = fakeNow + 5000
+    A.Physics.tickCrashFallback(fakeNow)
+    check("fallback preserves user-disabled PlayerDamageFromCrash=false and throttles option probes",
+        crashOptVal == false and A.Physics.crashFallback.held == false and optProbes == 1, tostring(optProbes))
+
+    -- Restore globals and clean crash-guard probe cache for subsequent test suites
+    ProjectALife.CrashGuard = savedCrashGuard
+    getSandboxOptions = savedGetSandbox
+    getCell = savedCell
+    ModData = savedModData
+    A.now = savedNow
+    A.Physics.godModBlockedUntil = 0
+    A.Physics.nextCrashArmAt = 0
+    A.Physics.cgWasHolding = false
+    A.Physics.nextFallbackProbeAt = 0
+    A.Physics.crashFallback = { held = false, lastSeen = 0, nextScan = 0, started = false, dataKey = "ALifeCaravansCrashGuard" }
 
     A.Physics.spVehicles, A.Physics.spLeases = saved.spVehicles, saved.spLeases
     isClient, isServer, getSpecificPlayer = saved.client, saved.server, saved.player

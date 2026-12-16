@@ -8,7 +8,16 @@ Faction caravans for [Project A-Life [ALIFE NPCS]](https://steamcommunity.com/sh
 
 Free and open source. The code is developed with AI; direction, testing and time are mine. [Support the mods on Boosty](https://boosty.to/lrgpp).
 
-> **0.8.4 — Spawn frequency & heavy-modpack load controls + PZ 42.23 Pre-Release / Project A-Life 1.5.4 compatibility: adds 5 live Sandbox options (`MaxRenderedCaravans`, `MaxRenderedVehicles`, `RenderCooldownSeconds`, `HostileSharePercent`, `RespectALifePopulationCap`), expands `FoundIntervalMinutes` to 1–480 min with calmer defaults, fixes `eventCaravanTick` & Unit-2 vehicle-cap overflow, and adds PZ 42.23 belt walkie-talkie detection.**
+> **0.8.5 — Project Zomboid 42.23 & Project A-Life 1.5.6 compatibility fix: fixes the per-frame `Expected 1 argument, got 2` error spam in `06_ALC_Physics.lua` (`syncBodyCrashGuard`) and `08_ALC_Ballistics.lua` (`onShot`), integrates with Project A-Life 1.5.6 `CrashGuard` for non-debug SP crash protection, and fixes MP server `Role.hasCapability` / client `GOD_MODE` handling.**
+
+## New in 0.8.5
+
+- **Fixed PZ 42.23 `Expected 1 argument, got 2` per-frame console & ErrorMagnifier spam (`06_ALC_Physics.lua`, `08_ALC_Ballistics.lua`):**
+  - Project Zomboid Build **42.23.0** removed the 2-argument `IsoGameCharacter.setGodMod(boolean, boolean)` overload (leaving only 1-arg `setGodMod(boolean)`), gated `PlayerCheats` on `Core.debug || client || server` (making `setGodMod`/`setInvulnerable` no-ops in non-debug SP), and gated `setGodMod` on `Role.hasCapability` (false for `IsoZombie` NPCs on non-debug MP servers).
+  - Replaced all 2-argument `setGodMod(body, flag, true)` calls in `06_ALC_Physics.lua` (`syncBodyCrashGuard`) and `08_ALC_Ballistics.lua` (`onShot`) with `F.setBodyGodMod(body, enabled)`, which prefers 1-arg `setInvulnerable(boolean)` first (preventing `Role.hasCapability` from clearing `GOD_MODE` on MP servers), falls back to 1-arg `setGodMod(boolean)`, and throttles re-probing in non-debug SP.
+  - Integrated with **Project A-Life 1.5.6** `ProjectALife.CrashGuard.arm("caravan")` so seated bodiless NPCs remain protected against `BaseVehicle.damagePlayers` `BodyDamage` crashes in non-debug SP on PZ 42.23+ (plus a self-restoring `PlayerDamageFromCrash` fallback if an older Project A-Life build without `CrashGuard` is installed, with `ModData` recovery on reload).
+  - Guarded `F.syncBodyCrashGuard` against running on MP clients (`isClient()`), preventing client-side `GOD_MODE` leaks on lead physics vehicles.
+  - Full compatibility audit against **Project Zomboid 42.23.0** (`bda9fe80f6`, 18,382 Java methods / 5,121 item scripts / 241 vehicle scripts) and **Project A-Life 1.5.6** (all 114 referenced API targets & 35 hook signatures verified).
 
 ## New in 0.8.4
 

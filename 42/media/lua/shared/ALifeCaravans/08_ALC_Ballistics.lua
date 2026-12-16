@@ -127,7 +127,13 @@ function B.onShot(player, args)
     local penetration = B.penetrateSeat(car, seat, rawDamage)
     local effDamage = math.max(0.18, math.min(1.5, rawDamage * 0.55 * penetration))
     -- Temporarily lift crash guard to apply ballistic damage, then restore if still seated & alive.
-    if type(body.setGodMod) == "function" then pcall(body.setGodMod, body, false, true) end
+    if A.Physics and type(A.Physics.setBodyGodMod) == "function" then
+        A.Physics.setBodyGodMod(body, false)
+    elseif type(body.setInvulnerable) == "function" then
+        pcall(body.setInvulnerable, body, false)
+    elseif type(body.setGodMod) == "function" then
+        pcall(body.setGodMod, body, false)
+    end
     local health = getHealth(body)
     local remaining = math.max(0, health - effDamage)
     setHealth(body, remaining)

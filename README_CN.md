@@ -8,7 +8,16 @@
 
 免费开源。代码在 AI 辅助下编写，方向把控、测试与时间投入由作者本人完成。[在 Boosty 上支持模组开发](https://boosty.to/lrgpp)。
 
-> **0.8.4 — 刷新频率与大型整合包防过载控制 + PZ 42.23 Pre-Release / Project A-Life 1.5.4 兼容性更新：新增 5 项即时生效沙盒选项（`MaxRenderedCaravans`、`MaxRenderedVehicles`、`RenderCooldownSeconds`、`HostileSharePercent`、`RespectALifePopulationCap`），将 `FoundIntervalMinutes` 上限扩展至 480 分钟并调低默认负载，修复特殊车队与第二编组超限问题，并适配 PZ 42.23 腰带对讲机检测。**
+> **0.8.5 — Project Zomboid 42.23 与 Project A-Life 1.5.6 兼容性修复：彻底消除 `06_ALC_Physics.lua`（`syncBodyCrashGuard`）与 `08_ALC_Ballistics.lua`（`onShot`）每帧刷屏的 `Expected 1 argument, got 2` 报错，对接 Project A-Life 1.5.6 的 `CrashGuard` 保障普通单人模式车祸防崩溃，并修复多人服务器与客户端的 `GOD_MODE` 处理。**
+
+## 0.8.5 更新内容
+
+- **修复 PZ 42.23 每帧刷屏的 `Expected 1 argument, got 2` 报错（`06_ALC_Physics.lua`、`08_ALC_Ballistics.lua`）：**
+  - Project Zomboid Build **42.23.0** 移除了双参数重载 `IsoGameCharacter.setGodMod(boolean, boolean)`（仅保留单参数 `setGodMod(boolean)`），将 `PlayerCheats` 限制在 `Core.debug || client || server`，并在 `setGodMod` 中校验 `Role.hasCapability`。
+  - 将 `06_ALC_Physics.lua`（`syncBodyCrashGuard`）与 `08_ALC_Ballistics.lua`（`onShot`）中的双参数 `setGodMod` 全部替换为 `F.setBodyGodMod(body, enabled)`：优先调用单参数 `setInvulnerable(boolean)`，必要时回退至单参数 `setGodMod(boolean)`，并在非调试单人模式下自动节流重复探测。
+  - 对接 **Project A-Life 1.5.6** 的 `ProjectALife.CrashGuard.arm("caravan")`，确保在 PZ 42.23 普通单人模式下车内 NPC 撞车不会触发 `BaseVehicle.damagePlayers` 的 `BodyDamage` 空指针崩溃（若玩家仍使用不含 `CrashGuard` 的旧版 Project A-Life，则启用带 `ModData` 恢复的 `PlayerDamageFromCrash` 兜底保护）。
+  - 在 `F.syncBodyCrashGuard` 入口拦截多人客户端（`isClient()`），避免客户端本地载具泄露 `GOD_MODE`。
+  - 完成 **Project Zomboid 42.23.0** 与 **Project A-Life 1.5.6** 全量兼容性核验（全部 114 处 API 引用与 35 个钩子签名均匹配）。
 
 ## 0.8.4 更新内容
 

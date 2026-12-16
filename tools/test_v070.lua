@@ -52,7 +52,11 @@ return function(check, newVehicle)
         getVehicle = function(self) return self.vehicle end,
         setVehicle = function(self, v) self.vehicle = v end,
         getBodyDamage = function() return nil end,
-        setGodMod = function(self, val) self.godMod = val == true end,
+        setGodMod = function(self, ...)
+            local argc = select("#", ...)
+            assert(argc == 1, "PZ 42.23 setGodMod expects 1 argument, got " .. tostring(argc))
+            self.godMod = (...) == true
+        end,
         getModData = function() return { ProjectALifeUID = "npc_crash_1", ProjectALifeGeneration = 1 } end,
     }
     crashCar.passengers[0] = npcBody
@@ -83,7 +87,11 @@ return function(check, newVehicle)
         getVehicle = function(self) return self.vehicle end,
         setVehicle = function(self, v) self.vehicle = v end,
         getBodyDamage = function() return nil end,
-        setGodMod = function(self, val) self.godMod = val == true end,
+        setGodMod = function(self, ...)
+            local argc = select("#", ...)
+            assert(argc == 1, "PZ 42.23 setGodMod expects 1 argument, got " .. tostring(argc))
+            self.godMod = (...) == true
+        end,
     }
     crashCar.passengers[1] = deadPassenger
     F.syncVehicleOccupants(crashCar, true)
@@ -124,7 +132,11 @@ return function(check, newVehicle)
         isDead = function(s) return s.dead end, getVehicle = function(s) return s.vehicle end,
         getHealth = function(s) return s.health end, setHealth = function(s, h) s.health = h end,
         getBodyDamage = function() return nil end,
-        setGodMod = function(s, v) s.godMod = v == true end,
+        setGodMod = function(s, ...)
+            local argc = select("#", ...)
+            assert(argc == 1, "PZ 42.23 setGodMod expects 1 argument, got " .. tostring(argc))
+            s.godMod = (...) == true
+        end,
         Kill = function(s) s.dead = true s.health = 0 ACTORS["b_hostile_1"].lifecycle = "dead" end,
         getModData = function() return { ProjectALifeUID = "b_hostile_1", ProjectALifeGeneration = 1, ProjectALifeOwned = true } end,
     }
@@ -697,7 +709,11 @@ return function(check, newVehicle)
         isDead = function() return false end,
         god = false,
         isGodMod = function(s) return s.god end,
-        setGodMod = function(s, v) s.god = v end,
+        setGodMod = function(s, ...)
+            local argc = select("#", ...)
+            assert(argc == 1, "PZ 42.23 setGodMod expects 1 argument, got " .. tostring(argc))
+            s.god = (...)
+        end,
     }
     ProjectALife.DrivingBoarding.seatResult({ npc = dummyBody, vehicle = convCar1 })
     check("DrivingBoarding.seatResult wrapper enforces BodyDamage crash guard", seatResCalled == 1 and dummyBody.god == true)
