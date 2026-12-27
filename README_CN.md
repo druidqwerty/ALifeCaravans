@@ -1,6 +1,6 @@
 # A-Life: Caravans [B42]
 
-<p align="center"><a href="https://boosty.to/lrgpp"><img src="https://raw.githubusercontent.com/druidqwerty/ALifeCaravans/1858d2be2573d322611113e4dd056945862a136b/docs/banner.png" alt="LrgPP mods on Boosty" width="640"></a></p>
+<p align="center"><a href="https://boosty.to/lrgpp"><img src="https://raw.githubusercontent.com/druidqwerty/ALifeCaravans/b193b3ca761090ff0f7eca97bb7fa6470ba30f73/docs/banner-zh.png" alt="LrgPP mods on Boosty" width="640"></a></p>
 
 专为 Vice 的 [Project A-Life [ALIFE NPCS]](https://steamcommunity.com/sharedfiles/filedetails/?id=3803984183) 打造的派系车队扩展模组。远离玩家时，车队沿着持久化台账在城镇之间穿行；靠近玩家时，它们会化身为配备 NPC 司机与乘员的实体车队。追上并拦停它们、以物易物、搭便车同行，或在遭遇伏击时掩护车队突围。
 
